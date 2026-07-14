@@ -9,10 +9,28 @@ const base: GameSnapshot = {
   mode: 'local',
   mazeSeed: 9,
   targetScore: 10,
-  tanks: [{ seat: 0, x: 1, y: 1, rotation: 0, alive: true, score: 0, name: 'P1', activeUpgrade: '' }],
+  phaseEndsAtMicros: 0,
+  nowMicros: 0,
+  tanks: [
+    {
+      seat: 0,
+      x: 1,
+      y: 1,
+      rotation: 0,
+      alive: true,
+      score: 0,
+      name: 'P1',
+      activeUpgrade: '',
+      isBot: false,
+      streak: 0,
+      bestStreak: 0,
+      deaths: 0,
+    },
+  ],
   bullets: [],
   pickups: [],
   events: [],
+  seats: [],
 };
 
 describe('interpolateSnapshot', () => {

@@ -7,9 +7,12 @@ const controlsBySeat: Record<number, { left: string; right: string; up: string; 
   3: { left: 'Numpad4', right: 'Numpad6', up: 'Numpad8', down: 'Numpad5', fire: 'Numpad0' },
 };
 
+export type TouchControl = 'left' | 'right' | 'up' | 'down' | 'fire';
+
 export function buildInputSource(seat: number) {
   const controls = controlsBySeat[seat] ?? controlsBySeat[0];
   const pressed = new Set<string>();
+  const touchPressed = new Set<TouchControl>();
 
   const onKeyDown = (event: KeyboardEvent) => {
     pressed.add(event.code);
@@ -19,20 +22,29 @@ export function buildInputSource(seat: number) {
     pressed.delete(event.code);
   };
 
+  /** For on-screen touch controls, which mirror the primary seat's steering regardless of key bindings. */
+  const setTouch = (control: TouchControl, isPressed: boolean) => {
+    if (isPressed) {
+      touchPressed.add(control);
+    } else {
+      touchPressed.delete(control);
+    }
+  };
+
   const read = (): PlayerInput => {
-    const left = pressed.has(controls.left);
-    const right = pressed.has(controls.right);
-    const up = pressed.has(controls.up);
-    const down = pressed.has(controls.down);
+    const left = pressed.has(controls.left) || touchPressed.has('left');
+    const right = pressed.has(controls.right) || touchPressed.has('right');
+    const up = pressed.has(controls.up) || touchPressed.has('up');
+    const down = pressed.has(controls.down) || touchPressed.has('down');
 
     return {
       turnDir: left === right ? 0 : left ? -1 : 1,
       throttle: up === down ? 0 : up ? 1 : -1,
-      firing: pressed.has(controls.fire),
+      firing: pressed.has(controls.fire) || touchPressed.has('fire'),
     };
   };
 
-  return { onKeyDown, onKeyUp, read };
+  return { onKeyDown, onKeyUp, setTouch, read };
 }
 
 /** Local mode uses seat-specific controls; online players always use the primary WASD scheme. */
