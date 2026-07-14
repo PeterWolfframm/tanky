@@ -30,7 +30,7 @@ npm run generate:bindings
 npm run dev:client
 ```
 
-Open the Vite dev server URL. Create a **Local Room** for same-keyboard two-player (WASD+Space vs Arrows+Enter), or **Online Room** and share the room code.
+Open the Vite dev server URL. Pick **Local Play** for same-keyboard multiplayer (up to 4 seats, fill empty seats with bots) or **Host Online** to get a shareable room code. Every room opens in a lobby where players ready up (or the host force-starts), then a 3-2-1 countdown drops everyone into the maze.
 
 ### Controls
 
@@ -41,7 +41,7 @@ Open the Vite dev server URL. Create a **Local Room** for same-keyboard two-play
 | P3 | IJKL | U |
 | P4 | Numpad 8456 | Numpad 0 |
 
-Online players always use P1 controls on their keyboard regardless of seat.
+Online players always use P1 controls on their keyboard regardless of seat. On touch devices, an on-screen D-pad and fire button appear automatically during a match.
 
 ## Production deployment
 
@@ -100,8 +100,15 @@ The client stores an anonymous SpacetimeDB identity token in `localStorage` unde
 
 ## Game features
 
-- Local 2-player and online room codes (up to 4 players)
-- Ricocheting bullets, scoring, round resets
-- Pickups: rapid fire, shield, spread (with 6s expiry)
+- Local play and online room codes for up to 4 players, with lobby seating, ready checks, and a host "Start Match" override
+- **Practice bots**: fill any open seat with an AI opponent that chases, dodges, and shoots — great for solo practice or padding out a local match
+- 3-2-1-GO countdown before every match and rematch
+- Ricocheting bullets, scoring, and automatic round resets when a tank dies
+- Five pickups (6s expiry each): rapid fire, shield, spread shot, speed boost, and mega bounce
+- Kill streak system with on-screen announcer callouts ("On a rampage!", "Unstoppable!", "Godlike!")
+- Live kill feed, hit/win banners, and a persistent per-player career profile (games, wins, kills, best streak) synced via SpacetimeDB
+- Juicy canvas presentation: muzzle flashes, explosions, pickup sparkles, screen shake, and glowing shield/streak auras — all built from lightweight particle effects, no image assets required
+- Synthesized WebAudio sound effects (fire, hits, explosions, pickups, countdown, victory fanfare) with a one-click mute toggle
+- On-screen touch controls for mobile/tablet play
 - Play Again rematch after match end
 - Automatic room cleanup when all players leave or disconnect
