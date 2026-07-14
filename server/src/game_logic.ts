@@ -5,14 +5,23 @@ export const MAZE_HEIGHT = 13;
 export const TANK_RADIUS = 0.35;
 export const TICK_MICROS = 50_000n;
 export const MAX_BOUNCES = 3;
+export const MEGA_BOUNCE_BONUS = 3;
 export const TARGET_SCORE_DEFAULT = 10;
 export const BULLET_SPEED = 8;
 export const FIRE_COOLDOWN_TICKS = 6n;
 export const RAPID_FIRE_COOLDOWN_TICKS = 3n;
 export const BULLET_OWNER_IMMUNITY_TICKS = 8n;
 export const PICKUP_CLAIM_RADIUS = 0.6;
-export const PICKUP_TYPES = ['rapid_fire', 'shield', 'spread'] as const;
+export const PICKUP_TYPES = ['rapid_fire', 'shield', 'spread', 'speed_boost', 'mega_bounce'] as const;
 export const PICKUP_LIFETIME_MICROS = 6_000_000n;
+export const SPEED_BOOST_MULTIPLIER = 1.6;
+export const COUNTDOWN_MICROS = 3_000_000n;
+export const KILL_STREAK_THRESHOLDS = [3, 5, 7] as const;
+export const KILL_STREAK_LABELS: Record<number, string> = {
+  3: 'On a rampage!',
+  5: 'Unstoppable!',
+  7: 'Godlike!',
+};
 
 export function pickupExpiresAtMicros(
   nowMicros: bigint,
@@ -126,10 +135,12 @@ export function advanceTank(
   tank: TankSimState,
   turnDir: number,
   throttle: number,
-  dtSeconds: number
+  dtSeconds: number,
+  activeUpgrade: string = ''
 ): TankSimState {
   const turnSpeed = 2.5;
-  const moveSpeed = 4.0;
+  const baseMoveSpeed = 4.0;
+  const moveSpeed = activeUpgrade === 'speed_boost' ? baseMoveSpeed * SPEED_BOOST_MULTIPLIER : baseMoveSpeed;
   const nextRotation = tank.rotation + turnDir * turnSpeed * dtSeconds;
   const moveDir = Math.max(-1, Math.min(1, throttle));
   const nx = tank.x + Math.cos(nextRotation) * moveDir * moveSpeed * dtSeconds;
@@ -208,6 +219,8 @@ export function spawnBulletsFromTank(
   maxBounces: number = MAX_BOUNCES
 ): BulletSpawn[] {
   const muzzle = 0.7;
+  const bounces = tank.active_upgrade === 'mega_bounce' ? maxBounces + MEGA_BOUNCE_BONUS : maxBounces;
+
   if (tank.active_upgrade === 'spread') {
     return [-0.15, 0, 0.15].map((offset) => {
       const heading = tank.rotation + offset;
@@ -216,7 +229,7 @@ export function spawnBulletsFromTank(
         y: tank.y + Math.sin(heading) * muzzle,
         vx: Math.cos(heading) * bulletSpeed,
         vy: Math.sin(heading) * bulletSpeed,
-        remainingBounces: maxBounces,
+        remainingBounces: bounces,
       };
     });
   }
@@ -228,7 +241,69 @@ export function spawnBulletsFromTank(
       y: tank.y + Math.sin(heading) * muzzle,
       vx: Math.cos(heading) * bulletSpeed,
       vy: Math.sin(heading) * bulletSpeed,
-      remainingBounces: maxBounces,
+      remainingBounces: bounces,
     },
   ];
+}
+
+/** Kill streak announcer label, or null if the streak count has no callout. */
+export function killStreakLabel(streak: number): string | null {
+  return KILL_STREAK_LABELS[streak] ?? null;
+}
+
+export function countdownEndsAtMicros(nowMicros: bigint): bigint {
+  return nowMicros + COUNTDOWN_MICROS;
+}
+
+export function isCountdownDone(endsAtMicros: bigint, nowMicros: bigint): boolean {
+  return nowMicros >= endsAtMicros;
+}
+
+export type BotInput = {
+  turnDir: -1 | 0 | 1;
+  throttle: -1 | 0 | 1;
+  firing: boolean;
+};
+
+/**
+ * Simple heuristic AI: steer toward the nearest alive opponent, keep moving
+ * forward unless blocked, and open fire once roughly facing a target.
+ */
+export function decideBotInput(
+  maze: Cell[][],
+  self: Vec2 & { rotation: number },
+  opponents: Vec2[],
+  wanderSeed: number
+): BotInput {
+  let target: Vec2 | null = null;
+  let best = Infinity;
+  for (const opponent of opponents) {
+    const d = distance(self, opponent);
+    if (d < best) {
+      best = d;
+      target = opponent;
+    }
+  }
+
+  let desiredHeading: number;
+  if (target) {
+    desiredHeading = Math.atan2(target.y - self.y, target.x - self.x);
+  } else {
+    desiredHeading = ((wanderSeed % 360) / 180) * Math.PI;
+  }
+
+  let angleDiff = desiredHeading - self.rotation;
+  while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+  while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+  const turnDir: -1 | 0 | 1 = Math.abs(angleDiff) < 0.08 ? 0 : angleDiff > 0 ? 1 : -1;
+
+  const aheadX = self.x + Math.cos(self.rotation) * (TANK_RADIUS + 0.4);
+  const aheadY = self.y + Math.sin(self.rotation) * (TANK_RADIUS + 0.4);
+  const blocked = !canOccupy(maze, { x: aheadX, y: aheadY });
+  const throttle: -1 | 0 | 1 = blocked ? (wanderSeed % 2 === 0 ? -1 : 1) : 1;
+
+  const firing = target !== null && Math.abs(angleDiff) < 0.22 && best < 9;
+
+  return { turnDir, throttle, firing };
 }

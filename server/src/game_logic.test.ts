@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import {
   advanceTank,
   buildMaze,
+  countdownEndsAtMicros,
+  COUNTDOWN_MICROS,
+  decideBotInput,
   fireCooldownTicks,
+  isCountdownDone,
   isPickupExpired,
+  killStreakLabel,
   makeRoomCode,
+  MAX_BOUNCES,
+  MEGA_BOUNCE_BONUS,
   openCells,
   pickupExpiresAtMicros,
   PICKUP_LIFETIME_MICROS,
@@ -112,4 +119,51 @@ test('pickup expiry is computed from now plus lifetime', () => {
 
 test('resetScores zeroes all scores', () => {
   assert.deepEqual(resetScores([3, 7, 1]), [0, 0, 0]);
+});
+
+test('speed_boost upgrade increases tank travel distance', () => {
+  const maze = buildMaze(1);
+  const normal = advanceTank(maze, { seat: 0, x: 5, y: 5, rotation: 0, alive: true, score: 0 }, 0, 1, 0.1, '');
+  const boosted = advanceTank(maze, { seat: 0, x: 5, y: 5, rotation: 0, alive: true, score: 0 }, 0, 1, 0.1, 'speed_boost');
+  assert.ok(boosted.x - 5 > normal.x - 5);
+});
+
+test('mega_bounce upgrade grants extra bounces', () => {
+  const normal = spawnBulletsFromTank({ x: 5, y: 5, rotation: 0, active_upgrade: '' }, 8, MAX_BOUNCES);
+  const mega = spawnBulletsFromTank({ x: 5, y: 5, rotation: 0, active_upgrade: 'mega_bounce' }, 8, MAX_BOUNCES);
+  assert.equal(normal[0].remainingBounces, MAX_BOUNCES);
+  assert.equal(mega[0].remainingBounces, MAX_BOUNCES + MEGA_BOUNCE_BONUS);
+});
+
+test('killStreakLabel returns callouts only for threshold streaks', () => {
+  assert.equal(killStreakLabel(1), null);
+  assert.equal(killStreakLabel(3), 'On a rampage!');
+  assert.equal(killStreakLabel(5), 'Unstoppable!');
+  assert.equal(killStreakLabel(7), 'Godlike!');
+});
+
+test('countdown helpers compute a fixed duration window', () => {
+  const now = 10_000_000n;
+  const endsAt = countdownEndsAtMicros(now);
+  assert.equal(endsAt, now + COUNTDOWN_MICROS);
+  assert.equal(isCountdownDone(endsAt, endsAt - 1n), false);
+  assert.equal(isCountdownDone(endsAt, endsAt), true);
+});
+
+test('decideBotInput steers toward the nearest opponent and fires when aligned', () => {
+  const maze = buildMaze(2);
+  const input = decideBotInput(
+    maze,
+    { x: 3, y: 3, rotation: 0 },
+    [{ x: 6, y: 3 }],
+    0
+  );
+  assert.equal(input.turnDir, 0);
+  assert.equal(input.firing, true);
+});
+
+test('decideBotInput wanders when no opponents are alive', () => {
+  const maze = buildMaze(2);
+  const input = decideBotInput(maze, { x: 3, y: 3, rotation: 0 }, [], 45);
+  assert.equal(input.firing, false);
 });
