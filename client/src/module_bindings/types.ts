@@ -34,6 +34,17 @@ export const Pickups = __t.object("Pickups", {
 });
 export type Pickups = __Infer<typeof Pickups>;
 
+export const PlayerStats = __t.object("PlayerStats", {
+  identity: __t.identity(),
+  displayName: __t.string(),
+  gamesPlayed: __t.u32(),
+  wins: __t.u32(),
+  kills: __t.u32(),
+  deaths: __t.u32(),
+  bestStreak: __t.u32(),
+});
+export type PlayerStats = __Infer<typeof PlayerStats>;
+
 export const RoomPlayers = __t.object("RoomPlayers", {
   roomPlayerId: __t.u64(),
   roomId: __t.u64(),
@@ -42,6 +53,7 @@ export const RoomPlayers = __t.object("RoomPlayers", {
   displayName: __t.string(),
   connected: __t.bool(),
   ready: __t.bool(),
+  isBot: __t.bool(),
   inputSeq: __t.u32(),
   turnDir: __t.i8(),
   throttle: __t.i8(),
@@ -59,6 +71,7 @@ export const Rooms = __t.object("Rooms", {
   mazeSeed: __t.u32(),
   ownerIdentity: __t.identity(),
   createdAt: __t.timestamp(),
+  phaseEndsAt: __t.timestamp(),
 });
 export type Rooms = __Infer<typeof Rooms>;
 
@@ -82,6 +95,9 @@ export const Tanks = __t.object("Tanks", {
   score: __t.u8(),
   activeUpgrade: __t.string(),
   lastFireTick: __t.u64(),
+  streak: __t.u8(),
+  bestStreak: __t.u8(),
+  deaths: __t.u8(),
 });
 export type Tanks = __Infer<typeof Tanks>;
 
