@@ -1,0 +1,60 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install SpacetimeDB CLI
+        run: |
+          curl -sSf https://install.spacetimedb.com | bash -s -- -y
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install dependencies
+        run: npm run install:all
+
+      - name: Login to SpacetimeDB Maincloud
+        env:
+          SPACETIME_TOKEN: ${{ secrets.SPACETIME_TOKEN }}
+        run: |
+          if [ -z "$SPACETIME_TOKEN" ]; then
+            echo "SPACETIME_TOKEN secret is required for production deploys."
+            exit 1
+          fi
+          spacetime login "$SPACETIME_TOKEN"
+
+      - name: Publish server to Maincloud
+        run: npm run publish:server:prod
+
+      - name: Generate production bindings
+        run: spacetime generate tank-game-prod --lang typescript --out-dir client/src/module_bindings -p server -y --server maincloud
+
+      - name: Build client
+        env:
+          VITE_SPACETIME_URI: ${{ vars.VITE_SPACETIME_URI }}
+          VITE_SPACETIME_DB_NAME: tank-game-prod
+        run: npm run build:client
+
+      - name: Deploy client to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy client/dist --project-name=tanktypeshit

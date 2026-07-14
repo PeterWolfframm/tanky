@@ -1,0 +1,20 @@
+{
+  "name": "server",
+  "version": "1.0.0",
+  "description": "SpacetimeDB authoritative module for tank game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "spacetime build",
+    "publish": "spacetime publish tank-game -p . -y",
+    "check": "spacetime build",
+    "test": "tsx --test src/game_logic.test.ts"
+  },
+  "dependencies": {
+    "spacetimedb": "^2.2.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "tanktypeshit",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tank Trouble style SpacetimeDB game",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "install:all": "npm install --prefix client && npm install --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "build:client": "npm run build --prefix client",
+    "check:server": "npm run check --prefix server",
+    "build:server": "npm run build --prefix server",
+    "publish:server": "spacetime publish tank-game -p server -y",
+    "publish:server:prod": "spacetime publish tank-game-prod -p server -y --server maincloud",
+    "generate:bindings": "spacetime generate --lang typescript --out-dir client/src/module_bindings -p server -y",
+    "test:client": "npm run test --prefix client",
+    "test:server": "npm run test --prefix server",
+    "test": "npm run test:server && npm run test:client"
+  }
+}
