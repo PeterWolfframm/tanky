@@ -7,12 +7,18 @@ export type TankView = {
   score: number;
   name: string;
   activeUpgrade: string;
+  isBot: boolean;
+  streak: number;
+  bestStreak: number;
+  deaths: number;
 };
 
 export type BulletView = {
   id: number;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
 };
 
 export type PickupView = {
@@ -28,6 +34,14 @@ export type RoundEventView = {
   payload: string;
 };
 
+export type SeatView = {
+  seat: number;
+  name: string;
+  ready: boolean;
+  connected: boolean;
+  isBot: boolean;
+};
+
 export type GameSnapshot = {
   roomCode: string;
   roundNumber: number;
@@ -35,10 +49,21 @@ export type GameSnapshot = {
   mode: string;
   mazeSeed: number;
   targetScore: number;
+  phaseEndsAtMicros: number;
+  nowMicros: number;
   tanks: TankView[];
   bullets: BulletView[];
   pickups: PickupView[];
   events: RoundEventView[];
+  seats: SeatView[];
+};
+
+export type PlayerStatsView = {
+  gamesPlayed: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  bestStreak: number;
 };
 
 export type PlayerInput = {

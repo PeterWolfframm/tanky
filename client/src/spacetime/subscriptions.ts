@@ -1,3 +1,4 @@
+import type { Identity } from 'spacetimedb';
 import { tables, type DbConnection, type SubscriptionHandle } from '../module_bindings';
 
 export function subscribeToRoom(connection: DbConnection, roomId: bigint | null): SubscriptionHandle | null {
@@ -14,6 +15,12 @@ export function subscribeToRoom(connection: DbConnection, roomId: bigint | null)
     tables.pickups.where((pickup) => pickup.roomId.eq(roomId)),
     tables.roundEvents.where((event) => event.roomId.eq(roomId)),
   ]);
+}
+
+export function subscribeToOwnStats(connection: DbConnection, identity: Identity): SubscriptionHandle {
+  return connection
+    .subscriptionBuilder()
+    .subscribe([tables.playerStats.where((stats) => stats.identity.eq(identity))]);
 }
 
 export { tables };

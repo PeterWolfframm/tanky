@@ -20,4 +20,5 @@ export default __t.row({
   mazeSeed: __t.u32().name("maze_seed"),
   ownerIdentity: __t.identity().name("owner_identity"),
   createdAt: __t.timestamp().name("created_at"),
+  phaseEndsAt: __t.timestamp().name("phase_ends_at"),
 });

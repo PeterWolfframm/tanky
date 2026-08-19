@@ -6,21 +6,27 @@
 import { type Infer as __Infer } from "spacetimedb";
 
 // Import all reducer arg schemas
+import AddBotReducer from "../add_bot_reducer";
 import ClaimPickupReducer from "../claim_pickup_reducer";
 import CreateRoomReducer from "../create_room_reducer";
 import FireReducer from "../fire_reducer";
 import JoinRoomReducer from "../join_room_reducer";
 import LeaveRoomReducer from "../leave_room_reducer";
+import RemoveBotReducer from "../remove_bot_reducer";
 import RestartMatchReducer from "../restart_match_reducer";
 import SetReadyReducer from "../set_ready_reducer";
+import StartMatchReducer from "../start_match_reducer";
 import SubmitInputReducer from "../submit_input_reducer";
 
+export type AddBotParams = __Infer<typeof AddBotReducer>;
 export type ClaimPickupParams = __Infer<typeof ClaimPickupReducer>;
 export type CreateRoomParams = __Infer<typeof CreateRoomReducer>;
 export type FireParams = __Infer<typeof FireReducer>;
 export type JoinRoomParams = __Infer<typeof JoinRoomReducer>;
 export type LeaveRoomParams = __Infer<typeof LeaveRoomReducer>;
+export type RemoveBotParams = __Infer<typeof RemoveBotReducer>;
 export type RestartMatchParams = __Infer<typeof RestartMatchReducer>;
 export type SetReadyParams = __Infer<typeof SetReadyReducer>;
+export type StartMatchParams = __Infer<typeof StartMatchReducer>;
 export type SubmitInputParams = __Infer<typeof SubmitInputReducer>;
 

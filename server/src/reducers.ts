@@ -1,12 +1,16 @@
-import { ScheduleAt, Timestamp } from 'spacetimedb';
+import { Identity, ScheduleAt, Timestamp } from 'spacetimedb';
 import { SenderError, t, type ReducerCtx } from 'spacetimedb/server';
 import {
   advanceTank,
   BULLET_OWNER_IMMUNITY_TICKS,
   buildMaze,
+  countdownEndsAtMicros,
+  decideBotInput,
   distance,
   fireCooldownTicks,
+  isCountdownDone,
   isPickupExpired,
+  killStreakLabel,
   makeRoomCode,
   MAX_BOUNCES,
   openCells,
@@ -27,6 +31,13 @@ type GameCtx = ReducerCtx<typeof spacetimedb.schemaType>;
 type TankRow = Parameters<GameCtx['db']['tanks']['insert']>[0];
 
 const MAX_PLAYERS = 4;
+const BOT_NAMES = ['Bot Rex', 'Bot Vega', 'Bot Nova', 'Bot Ozzy'];
+const BOT_IDENTITY_TAG = 1n << 255n;
+
+/** Bots have no real client connection, so we mint a stable synthetic identity per room+seat. */
+function botIdentityForSeat(room_id: bigint, seat: number): Identity {
+  return new Identity(BOT_IDENTITY_TAG | (room_id << 8n) | BigInt(seat));
+}
 
 function playerForRoomSeat(ctx: GameCtx, room_id: bigint, identity: unknown, seat: number) {
   for (const player of ctx.db.roomPlayers.identity.filter(identity as never)) {
@@ -89,6 +100,9 @@ function createTank(ctx: GameCtx, room_id: bigint, seat: number) {
     score: 0,
     active_upgrade: '',
     last_fire_tick: 0n,
+    streak: 0,
+    best_streak: 0,
+    deaths: 0,
   });
 }
 
@@ -98,7 +112,8 @@ function insertPlayer(
   identity: unknown,
   seat: number,
   display_name: string,
-  ready: boolean
+  ready: boolean,
+  is_bot: boolean = false
 ) {
   ctx.db.roomPlayers.insert({
     room_player_id: 0n,
@@ -108,6 +123,7 @@ function insertPlayer(
     display_name,
     connected: true,
     ready,
+    is_bot,
     input_seq: 0,
     turn_dir: 0,
     throttle: 0,
@@ -149,6 +165,44 @@ function resetRound(ctx: GameCtx, room_id: bigint) {
       active_upgrade: '',
     });
   }
+}
+
+function beginCountdown(ctx: GameCtx, room: Parameters<GameCtx['db']['rooms']['insert']>[0]) {
+  ctx.db.rooms.room_id.update({
+    ...room,
+    status: 'countdown',
+    phase_ends_at: new Timestamp(countdownEndsAtMicros(ctx.timestamp.microsSinceUnixEpoch)),
+  });
+}
+
+function bumpStats(
+  ctx: GameCtx,
+  identity: unknown,
+  display_name: string,
+  delta: { games?: number; wins?: number; kills?: number; deaths?: number; streak?: number }
+) {
+  const existing = ctx.db.playerStats.identity.find(identity as never);
+  if (!existing) {
+    ctx.db.playerStats.insert({
+      identity: identity as never,
+      display_name,
+      games_played: delta.games ?? 0,
+      wins: delta.wins ?? 0,
+      kills: delta.kills ?? 0,
+      deaths: delta.deaths ?? 0,
+      best_streak: delta.streak ?? 0,
+    });
+    return;
+  }
+  ctx.db.playerStats.identity.update({
+    ...existing,
+    display_name,
+    games_played: existing.games_played + (delta.games ?? 0),
+    wins: existing.wins + (delta.wins ?? 0),
+    kills: existing.kills + (delta.kills ?? 0),
+    deaths: existing.deaths + (delta.deaths ?? 0),
+    best_streak: Math.max(existing.best_streak, delta.streak ?? 0),
+  });
 }
 
 function publishEvent(ctx: GameCtx, room_id: bigint, kind: string, payload: string) {
@@ -279,12 +333,13 @@ export const create_room = spacetimedb.reducer({ mode: t.string(), target_score:
     room_id: 0n,
     room_code: 'TEMP',
     mode,
-    status: isLocal ? 'playing' : 'lobby',
+    status: 'lobby',
     round_number: 1,
     target_score: target_score || TARGET_SCORE_DEFAULT,
     maze_seed: Number(ctx.timestamp.microsSinceUnixEpoch % 4_294_967_000n),
     owner_identity: ctx.sender,
     created_at: ctx.timestamp,
+    phase_ends_at: ctx.timestamp,
   });
 
   const room_code = makeRoomCode(row.room_id);
@@ -295,7 +350,6 @@ export const create_room = spacetimedb.reducer({ mode: t.string(), target_score:
     insertPlayer(ctx, row.room_id, ctx.sender, 1, 'P2', true);
     createTank(ctx, row.room_id, 0);
     createTank(ctx, row.room_id, 1);
-    publishEvent(ctx, row.room_id, 'match_start', '{}');
   } else {
     const seat = nextSeat(ctx, row.room_id);
     insertPlayer(ctx, row.room_id, ctx.sender, seat, 'Host', false);
@@ -324,6 +378,59 @@ export const join_room = spacetimedb.reducer({ room_code: t.string(), display_na
   createTank(ctx, room.room_id, seat);
 });
 
+export const add_bot = spacetimedb.reducer({ room_id: t.u64() }, (ctx, { room_id }) => {
+  const room = roomById(ctx, room_id);
+  if (!room) {
+    throw new SenderError('Room not found');
+  }
+  if (room.status !== 'lobby') {
+    throw new SenderError('Cannot add a bot once the match has started');
+  }
+  if (!playerForRoom(ctx, room_id, ctx.sender)) {
+    throw new SenderError('Not in room');
+  }
+  const seat = nextSeat(ctx, room_id);
+  if (seat < 0) {
+    throw new SenderError('Room is full');
+  }
+  const name = BOT_NAMES[seat % BOT_NAMES.length];
+  insertPlayer(ctx, room_id, botIdentityForSeat(room_id, seat), seat, name, true, true);
+  createTank(ctx, room_id, seat);
+  maybeStartFromLobby(ctx, room_id);
+});
+
+export const remove_bot = spacetimedb.reducer({ room_id: t.u64(), seat: t.u8() }, (ctx, { room_id, seat }) => {
+  if (!playerForRoom(ctx, room_id, ctx.sender)) {
+    throw new SenderError('Not in room');
+  }
+  const target = playerForRoomSeat(ctx, room_id, botIdentityForSeat(room_id, seat), seat);
+  if (!target || !target.is_bot) {
+    throw new SenderError('That seat is not a bot');
+  }
+  removePlayerSeat(ctx, room_id, seat);
+});
+
+export const start_match = spacetimedb.reducer({ room_id: t.u64() }, (ctx, { room_id }) => {
+  const room = roomById(ctx, room_id);
+  if (!room) {
+    throw new SenderError('Room not found');
+  }
+  if (room.status !== 'lobby') {
+    throw new SenderError('Match already started');
+  }
+  if (!playerForRoom(ctx, room_id, ctx.sender)) {
+    throw new SenderError('Not in room');
+  }
+  let total = 0;
+  for (const _rp of ctx.db.roomPlayers.room_id.filter(room_id)) {
+    total += 1;
+  }
+  if (total < 2) {
+    throw new SenderError('Need at least 2 players to start');
+  }
+  beginCountdown(ctx, room);
+});
+
 export const leave_room = spacetimedb.reducer({ room_id: t.u64() }, (ctx, { room_id }) => {
   const players = playersForIdentity(ctx, ctx.sender).filter((player) => player.room_id === room_id);
   if (players.length === 0) {
@@ -333,14 +440,9 @@ export const leave_room = spacetimedb.reducer({ room_id: t.u64() }, (ctx, { room
   maybeDestroyRoom(ctx, room_id);
 });
 
-export const set_ready = spacetimedb.reducer({ room_id: t.u64(), ready: t.bool() }, (ctx, { room_id, ready }) => {
-  const player = playerForRoom(ctx, room_id, ctx.sender);
-  if (!player) {
-    throw new SenderError('Not in room');
-  }
-  ctx.db.roomPlayers.room_player_id.update({ ...player, ready });
+function maybeStartFromLobby(ctx: GameCtx, room_id: bigint) {
   const room = roomById(ctx, room_id);
-  if (!room) {
+  if (!room || room.status !== 'lobby') {
     return;
   }
   let readyCount = 0;
@@ -349,10 +451,18 @@ export const set_ready = spacetimedb.reducer({ room_id: t.u64(), ready: t.bool()
     total += 1;
     if (rp.ready) readyCount += 1;
   }
-  if (total >= 2 && readyCount === total && room.status === 'lobby') {
-    ctx.db.rooms.room_id.update({ ...room, status: 'playing' });
-    publishEvent(ctx, room_id, 'match_start', '{}');
+  if (total >= 2 && readyCount === total) {
+    beginCountdown(ctx, room);
   }
+}
+
+export const set_ready = spacetimedb.reducer({ room_id: t.u64(), ready: t.bool() }, (ctx, { room_id, ready }) => {
+  const player = playerForRoom(ctx, room_id, ctx.sender);
+  if (!player) {
+    throw new SenderError('Not in room');
+  }
+  ctx.db.roomPlayers.room_player_id.update({ ...player, ready });
+  maybeStartFromLobby(ctx, room_id);
 });
 
 export const submit_input = spacetimedb.reducer(
@@ -433,12 +543,15 @@ export const restart_match = spacetimedb.reducer({ room_id: t.u64() }, (ctx, { r
       alive: true,
       active_upgrade: '',
       last_fire_tick: 0n,
+      streak: 0,
+      best_streak: 0,
+      deaths: 0,
     });
   }
 
   resetRound(ctx, room_id);
-  ctx.db.rooms.room_id.update({ ...room, status: 'playing', round_number: 1 });
-  publishEvent(ctx, room_id, 'match_start', '{}');
+  ctx.db.rooms.room_id.update({ ...room, round_number: 1 });
+  beginCountdown(ctx, ctx.db.rooms.room_id.find(room_id)!);
   scheduleNextTick(ctx, room_id, 0n);
 });
 
@@ -463,8 +576,19 @@ export const game_tick = spacetimedb.reducer({ arg: tickJobs.rowType }, (ctx, { 
   const dt = Number(TICK_MICROS) / 1_000_000;
   let winnerSeat: number | null = null;
 
+  if (
+    room.status === 'countdown' &&
+    isCountdownDone(room.phase_ends_at.microsSinceUnixEpoch, ctx.timestamp.microsSinceUnixEpoch)
+  ) {
+    ctx.db.rooms.room_id.update({ ...room, status: 'playing' });
+    publishEvent(ctx, room.room_id, 'match_start', '{}');
+    room.status = 'playing';
+  }
+
   if (room.status === 'playing') {
-    for (const tank of ctx.db.tanks.room_id.filter(room.room_id)) {
+    const allTanks = [...ctx.db.tanks.room_id.filter(room.room_id)];
+
+    for (const tank of allTanks) {
       if (!tank.alive) continue;
 
       let input = null;
@@ -476,6 +600,25 @@ export const game_tick = spacetimedb.reducer({ arg: tickJobs.rowType }, (ctx, { 
       }
       if (!input) continue;
 
+      let turnDir = input.turn_dir;
+      let throttle = input.throttle;
+      let firing = input.firing;
+
+      if (input.is_bot) {
+        const opponents = allTanks
+          .filter((other) => other.seat !== tank.seat && other.alive)
+          .map((other) => ({ x: other.x, y: other.y }));
+        const decision = decideBotInput(
+          maze,
+          { x: tank.x, y: tank.y, rotation: tank.rotation },
+          opponents,
+          Number(arg.tick_number) + tank.seat * 17
+        );
+        turnDir = decision.turnDir;
+        throttle = decision.throttle;
+        firing = decision.firing;
+      }
+
       const next = advanceTank(
         maze,
         {
@@ -486,15 +629,16 @@ export const game_tick = spacetimedb.reducer({ arg: tickJobs.rowType }, (ctx, { 
           alive: tank.alive,
           score: tank.score,
         },
-        input.turn_dir,
-        input.throttle,
-        dt
+        turnDir,
+        throttle,
+        dt,
+        tank.active_upgrade
       );
 
       let updatedTank = { ...tank, x: next.x, y: next.y, rotation: next.rotation };
       const cooldown = fireCooldownTicks(tank.active_upgrade);
 
-      if (input.firing && arg.tick_number - tank.last_fire_tick >= cooldown) {
+      if (firing && arg.tick_number - tank.last_fire_tick >= cooldown) {
         insertBullets(ctx, room.room_id, tank.seat, arg.tick_number, updatedTank);
         updatedTank = { ...updatedTank, last_fire_tick: arg.tick_number };
       }
@@ -554,16 +698,37 @@ export const game_tick = spacetimedb.reducer({ arg: tickJobs.rowType }, (ctx, { 
 
       if (hitSeat !== null) {
         ctx.db.bullets.bullet_id.delete(bullet.bullet_id);
+        for (const victim of ctx.db.tanks.room_id.filter(room.room_id)) {
+          if (victim.seat === hitSeat) {
+            ctx.db.tanks.tank_id.update({ ...victim, streak: 0, deaths: victim.deaths + 1 });
+          }
+        }
         for (const tank of ctx.db.tanks.room_id.filter(room.room_id)) {
           if (tank.seat === bullet.owner_seat) {
             const nextScore = tank.score + 1;
-            ctx.db.tanks.tank_id.update({ ...tank, score: nextScore });
+            const isSelfHit = bullet.owner_seat === hitSeat;
+            const nextStreak = isSelfHit ? 0 : tank.streak + 1;
+            ctx.db.tanks.tank_id.update({
+              ...tank,
+              score: nextScore,
+              streak: nextStreak,
+              best_streak: Math.max(tank.best_streak, nextStreak),
+            });
             publishEvent(
               ctx,
               room.room_id,
               'tank_hit',
               `{"hitSeat":${hitSeat},"ownerSeat":${bullet.owner_seat}}`
             );
+            const streakLabel = isSelfHit ? null : killStreakLabel(nextStreak);
+            if (streakLabel) {
+              publishEvent(
+                ctx,
+                room.room_id,
+                'kill_streak',
+                `{"seat":${tank.seat},"streak":${nextStreak},"label":"${streakLabel}"}`
+              );
+            }
             if (nextScore >= room.target_score) {
               winnerSeat = tank.seat;
             }
@@ -586,6 +751,20 @@ export const game_tick = spacetimedb.reducer({ arg: tickJobs.rowType }, (ctx, { 
     ctx.db.rooms.room_id.update({ ...room, status: 'finished' });
     publishEvent(ctx, room.room_id, 'match_over', `{"winnerSeat":${winnerSeat}}`);
     clearRoomDynamics(ctx, room.room_id);
+
+    if (room.mode !== 'local') {
+      for (const rp of ctx.db.roomPlayers.room_id.filter(room.room_id)) {
+        if (rp.is_bot) continue;
+        const tank = [...ctx.db.tanks.room_id.filter(room.room_id)].find((t2) => t2.seat === rp.seat);
+        bumpStats(ctx, rp.identity, rp.display_name, {
+          games: 1,
+          wins: rp.seat === winnerSeat ? 1 : 0,
+          kills: tank?.score ?? 0,
+          deaths: tank?.deaths ?? 0,
+          streak: tank?.best_streak ?? 0,
+        });
+      }
+    }
   } else if (room.status === 'playing') {
     let hasDeadTank = false;
     for (const tank of ctx.db.tanks.room_id.filter(room.room_id)) {

@@ -18,6 +18,7 @@ export default __t.row({
   displayName: __t.string().name("display_name"),
   connected: __t.bool(),
   ready: __t.bool(),
+  isBot: __t.bool().name("is_bot"),
   inputSeq: __t.u32().name("input_seq"),
   turnDir: __t.i8().name("turn_dir"),
   throttle: __t.i8(),

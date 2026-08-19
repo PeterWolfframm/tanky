@@ -21,4 +21,7 @@ export default __t.row({
   score: __t.u8(),
   activeUpgrade: __t.string().name("active_upgrade"),
   lastFireTick: __t.u64().name("last_fire_tick"),
+  streak: __t.u8(),
+  bestStreak: __t.u8().name("best_streak"),
+  deaths: __t.u8(),
 });

@@ -30,9 +30,14 @@ export function buildMaze(seed: number): Cell[][] {
     })
   );
 
+  // Keep spawn lanes open for all four corners (up to 4 players).
   maze[1][1] = 0;
   maze[1][2] = 0;
   maze[MAZE_HEIGHT - 2][MAZE_WIDTH - 2] = 0;
   maze[MAZE_HEIGHT - 2][MAZE_WIDTH - 3] = 0;
+  maze[1][MAZE_WIDTH - 2] = 0;
+  maze[1][MAZE_WIDTH - 3] = 0;
+  maze[MAZE_HEIGHT - 2][1] = 0;
+  maze[MAZE_HEIGHT - 2][2] = 0;
   return maze;
 }
